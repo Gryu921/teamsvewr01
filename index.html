@@ -224,7 +224,7 @@ function ingest(name, data){
   if (lower.includes("channel")){
     let n = 0;
     for (const entry of asArray(data)){
-      const list = (entry.channels || []).map(c => ({ id:c.id, displayName:c.displayName || "(名前なし)" }));
+      const list = asArray(entry.channels).map(c => ({ id:c.id, displayName:c.displayName || "(名前なし)" }));
       state.channelsByTeam[entry.teamId] = list; n += list.length;
     }
     return "チャネル " + n + "件";
@@ -232,7 +232,7 @@ function ingest(name, data){
   if (lower.includes("post")){
     let n = 0;
     for (const entry of asArray(data)){
-      const msgs = (entry.messages || []).filter(m => m.messageType !== "systemEventMessage" && !m.deletedDateTime);
+      const msgs = asArray(entry.messages).filter(m => m.messageType !== "systemEventMessage" && !m.deletedDateTime);
       state.postsByChannel[entry.teamId + "|" + entry.channelId] = msgs; n += msgs.length;
     }
     return "投稿 " + n + "件";
