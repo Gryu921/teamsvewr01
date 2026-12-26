@@ -1,0 +1,626 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Teams簡易ビュアー試作</title>
+<style>
+  :root{
+    --bg:#ffffff; --fg:#111111; --accent:#0b4ea2; --accent-fg:#ffffff;
+    --band:#e8eef7; --border:#33475f; --muted:#444444; --focus:#d35400;
+    --font-size:22px;
+  }
+  body.theme-dark{ --bg:#000000; --fg:#ffffff; --accent:#ffd400; --accent-fg:#000000;
+    --band:#1a1a1a; --border:#ffffff; --muted:#dddddd; --focus:#00e5ff; }
+  body.theme-blue{ --bg:#001a33; --fg:#ffffff; --accent:#66ccff; --accent-fg:#001a33;
+    --band:#00294d; --border:#99ddff; --muted:#cceeff; --focus:#ffd400; }
+  body.theme-yellow{ --bg:#000000; --fg:#ffff00; --accent:#ffff00; --accent-fg:#000000;
+    --band:#222200; --border:#ffff00; --muted:#ffff99; --focus:#00e5ff; }
+  *{ box-sizing:border-box; }
+  html,body{ margin:0; padding:0; height:100%; }
+  body{
+    background:var(--bg); color:var(--fg);
+    font-family:-apple-system,"Hiragino Sans","Noto Sans JP",sans-serif;
+    font-size:var(--font-size); line-height:1.6;
+    display:flex; flex-direction:column; height:100dvh; overflow:hidden;
+  }
+  header,footer{
+    background:var(--band); border-bottom:3px solid var(--border);
+    padding:8px 12px; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+    flex:0 0 auto;
+  }
+  footer{ border-bottom:none; border-top:3px solid var(--border); }
+  main{ flex:1 1 auto; overflow-y:auto; padding:16px; }
+  h1{ font-size:1.4em; margin:0.2em 0 0.6em; }
+  h2{ font-size:1.2em; margin:0.4em 0; }
+  button{
+    font:inherit; cursor:pointer; border-radius:14px;
+    border:3px solid var(--border); background:var(--bg); color:var(--fg);
+    padding:14px 20px; min-height:64px;
+  }
+  button:focus-visible, a:focus-visible{ outline:5px solid var(--focus); outline-offset:2px; }
+  .band-btn{ background:var(--accent); color:var(--accent-fg); border-color:var(--accent); font-weight:bold; }
+  .list{ display:flex; flex-direction:column; gap:14px; }
+  .list button{ text-align:left; width:100%; font-size:1.15em; padding:20px; }
+  .list button.is-new{ border:6px solid var(--accent); }
+  .new-badge{ display:inline-block; font-weight:bold; font-size:1.1em;
+    border:3px solid currentColor; border-radius:12px; padding:2px 14px; margin-right:12px; }
+  .list .sub{ display:block; font-size:0.8em; color:var(--muted); margin-top:4px; }
+  .post-meta{ color:var(--muted); font-size:0.9em; margin-bottom:8px; }
+  .post-body{ font-size:1.15em; overflow-wrap:break-word; }
+  .post-body img{ max-width:100%; }
+  .notice{ border:3px solid var(--border); border-radius:14px; padding:16px; margin:12px 0; }
+  .hidden{ display:none !important; }
+  #crumb{ font-weight:bold; font-size:1.05em; }
+  .spacer{ flex:1; }
+  .settings-row{ display:flex; gap:10px; flex-wrap:wrap; margin:10px 0 22px; }
+  .settings-row button[aria-pressed="true"]{ background:var(--accent); color:var(--accent-fg); }
+  input[type="file"]{ font:inherit; }
+  .sr-only{ position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0); }
+</style>
+</head>
+<body>
+<header>
+  <button id="btn-back" class="band-btn hidden" type="button">← もどる</button>
+  <span id="crumb">Teams簡易ビュアー試作</span>
+  <span class="spacer"></span>
+  <button id="btn-settings" type="button">表示設定</button>
+</header>
+
+<main id="main">
+  <!-- 読み込み画面 -->
+  <section id="view-load" aria-labelledby="load-title">
+    <h1 id="load-title" tabindex="-1">データを読み込む</h1>
+    <div class="notice">
+      <p>OneDriveの「teams viewer/inbox」にある次の3つのファイルを選んでください。複数選択できます。</p>
+      <p><strong>teams.json</strong>（チーム一覧）／<strong>channels.json</strong>（チャネル一覧）／<strong>posts.json</strong>（投稿）</p>
+      <p>ファイルはこの端末の中だけで読みます。外部には送信しません。</p>
+    </div>
+    <p>
+      <label for="file-input"><strong>JSONファイルを選ぶ</strong></label><br>
+      <input id="file-input" type="file" multiple>
+    </p>
+    <p id="load-status" role="status"></p>
+    <div class="list">
+      <button id="btn-sample" type="button">サンプルデータで試す
+        <span class="sub">架空のチーム・投稿で画面を確認できます</span>
+      </button>
+    </div>
+  </section>
+
+  <!-- チーム一覧 -->
+  <section id="view-teams" class="hidden" aria-labelledby="teams-title">
+    <h1 id="teams-title" tabindex="-1">チームを選ぶ</h1>
+    <p id="new-summary" role="status"></p>
+    <button id="btn-mark-seen" type="button">新着をすべて見たことにする</button>
+    <button id="btn-request-sync" type="button">今すぐ更新を頼む</button>
+    <p id="sync-status" role="status"></p>
+    <div id="teams-list" class="list"></div>
+  </section>
+
+  <!-- チャネル一覧 -->
+  <section id="view-channels" class="hidden" aria-labelledby="channels-title">
+    <h1 id="channels-title" tabindex="-1">チャネルを選ぶ</h1>
+    <div id="channels-list" class="list"></div>
+  </section>
+
+  <!-- 投稿一覧 -->
+  <section id="view-posts" class="hidden" aria-labelledby="posts-title">
+    <h1 id="posts-title" tabindex="-1">投稿を選ぶ</h1>
+    <button id="btn-new-post" type="button">新しく投稿する</button>
+    <div id="posts-list" class="list"></div>
+  </section>
+
+  <!-- 投稿1件 -->
+  <section id="view-post" class="hidden" aria-labelledby="post-title">
+    <h1 id="post-title" tabindex="-1">投稿</h1>
+    <p class="post-meta" id="post-meta"></p>
+    <div class="post-body" id="post-body"></div>
+    <p id="post-attach"></p>
+    <button id="btn-reply" type="button">この投稿に返信する</button>
+  </section>
+
+  <!-- 投稿・返信の作成 -->
+  <section id="view-compose" class="hidden" aria-labelledby="compose-title">
+    <h1 id="compose-title" tabindex="-1">投稿を作る</h1>
+    <p id="compose-dest"></p>
+    <p id="compose-subject-wrap">
+      <label for="compose-subject">件名（任意）</label><br>
+      <input id="compose-subject" type="text" style="width:100%;font-size:1em;padding:12px;">
+    </p>
+    <p>
+      <label for="compose-body">本文</label><br>
+      <textarea id="compose-body" rows="8" style="width:100%;font-size:1em;padding:12px;"></textarea>
+    </p>
+    <p>
+      <button id="btn-compose-send" type="button">送信ファイルを作る</button>
+      <button id="btn-compose-cancel" type="button">やめる</button>
+    </p>
+    <p id="compose-status" role="status"></p>
+    <p>「送信ファイルを作る」を押すと、共有画面が出ます。OneDriveの
+       teams viewer / outbox フォルダーに保存してください。
+       保存されると、フローがTeamsへ投稿します。</p>
+  </section>
+
+  <!-- 設定 -->
+  <section id="view-settings" class="hidden" aria-labelledby="settings-title">
+    <h1 id="settings-title" tabindex="-1">表示設定</h1>
+    <h2>文字の大きさ</h2>
+    <div class="settings-row" id="font-row">
+      <button type="button" data-font="18">小</button>
+      <button type="button" data-font="22">中</button>
+      <button type="button" data-font="28">大</button>
+      <button type="button" data-font="34">特大</button>
+    </div>
+    <h2>配色</h2>
+    <div class="settings-row" id="theme-row">
+      <button type="button" data-theme="">白背景</button>
+      <button type="button" data-theme="theme-dark">黒背景・白文字</button>
+      <button type="button" data-theme="theme-blue">青背景・白文字</button>
+      <button type="button" data-theme="theme-yellow">黒背景・黄文字</button>
+    </div>
+    <h2>投稿の並び順</h2>
+    <div class="settings-row" id="order-row">
+      <button type="button" data-order="new">新しい順</button>
+      <button type="button" data-order="old">古い順</button>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <button id="btn-prev" class="hidden" type="button">前の投稿</button>
+  <button id="btn-read" class="band-btn hidden" type="button">読み上げる</button>
+  <button id="btn-stop" class="hidden" type="button">読み上げを止める</button>
+  <span class="spacer"></span>
+  <button id="btn-next" class="hidden" type="button">次の投稿</button>
+</footer>
+
+<div id="live" class="sr-only" aria-live="polite"></div>
+
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const state = {
+  teams: [],            // [{id, displayName}]
+  channelsByTeam: {},   // teamId -> [{id, displayName}]
+  postsByChannel: {},   // teamId|channelId -> [message]
+  view: "load",
+  team: null, channel: null, postIndex: 0, posts: [],
+  order: localStorage.getItem("tv-order") || "new",
+  settingsReturn: "load"
+};
+
+function announce(msg){ $("live").textContent = ""; requestAnimationFrame(()=>{ $("live").textContent = msg; }); }
+
+function show(view, focusId){
+  state.view = view;
+  for (const v of ["load","teams","channels","posts","post","compose","settings"]){
+    $("view-"+v).classList.toggle("hidden", v !== view);
+  }
+  $("btn-back").classList.toggle("hidden", view === "load" || view === "teams");
+  const inPost = view === "post";
+  $("btn-prev").classList.toggle("hidden", !inPost);
+  $("btn-next").classList.toggle("hidden", !inPost);
+  $("btn-read").classList.toggle("hidden", !inPost);
+  $("btn-stop").classList.toggle("hidden", !inPost);
+  $("main").scrollTop = 0;
+  if (focusId) $(focusId).focus();
+}
+
+function crumb(text){ $("crumb").textContent = text; }
+
+/* ---------- データ取り込み ---------- */
+function asArray(data){
+  if (Array.isArray(data)) return data;
+  if (data && Array.isArray(data.value)) return data.value;
+  return [];
+}
+function ingest(name, data){
+  const lower = name.toLowerCase();
+  if (lower.includes("team")){
+    state.teams = asArray(data).map(t => ({ id:t.id, displayName:t.displayName || "(名前なし)" }));
+    return "チーム " + state.teams.length + "件";
+  }
+  if (lower.includes("channel")){
+    let n = 0;
+    for (const entry of asArray(data)){
+      const list = (entry.channels || []).map(c => ({ id:c.id, displayName:c.displayName || "(名前なし)" }));
+      state.channelsByTeam[entry.teamId] = list; n += list.length;
+    }
+    return "チャネル " + n + "件";
+  }
+  if (lower.includes("post")){
+    let n = 0;
+    for (const entry of asArray(data)){
+      const msgs = (entry.messages || []).filter(m => m.messageType !== "systemEventMessage" && !m.deletedDateTime);
+      state.postsByChannel[entry.teamId + "|" + entry.channelId] = msgs; n += msgs.length;
+    }
+    return "投稿 " + n + "件";
+  }
+  return "不明なファイル";
+}
+
+$("file-input").addEventListener("change", async ev => {
+  const files = [...ev.target.files];
+  if (!files.length) return;
+  const results = [];
+  for (const f of files){
+    try {
+      const data = JSON.parse(await f.text());
+      results.push(f.name + ": " + ingest(f.name, data));
+    } catch(e){
+      results.push(f.name + ": 読み込めませんでした");
+    }
+  }
+  $("load-status").textContent = results.join("／");
+  announce(results.join("。"));
+  if (!localStorage.getItem("tv-last-seen")){
+    localStorage.setItem("tv-last-seen", new Date().toISOString());
+  }
+  if (state.teams.length) renderTeams();
+});
+
+/* ---------- 一覧表示 ---------- */
+function makeButton(main, sub, onClick){
+  const b = document.createElement("button");
+  b.type = "button";
+  b.textContent = main;
+  if (sub){
+    const s = document.createElement("span");
+    s.className = "sub"; s.textContent = sub; b.appendChild(s);
+  }
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+/* ---------- 新着の印 ---------- */
+function lastSeen(){
+  const v = localStorage.getItem("tv-last-seen");
+  return v ? new Date(v) : null;
+}
+function isNewPost(m){
+  const ls = lastSeen();
+  if (!ls || !m.createdDateTime) return false;
+  return new Date(m.createdDateTime) > ls;
+}
+function newCountFor(teamId, channelId){
+  let n = 0;
+  for (const key of Object.keys(state.postsByChannel)){
+    const [t, c] = key.split("|");
+    if (teamId && t !== teamId) continue;
+    if (channelId && c !== channelId) continue;
+    n += state.postsByChannel[key].filter(m =>
+      m.messageType !== "systemEventMessage" && !m.deletedDateTime && isNewPost(m)).length;
+  }
+  return n;
+}
+function addNewBadge(btn){
+  const badge = document.createElement("span");
+  badge.className = "new-badge";
+  badge.textContent = "★ 新着";
+  btn.prepend(badge);
+  btn.classList.add("is-new");
+}
+
+function renderTeams(){
+  crumb("チーム一覧");
+  const box = $("teams-list"); box.innerHTML = "";
+  if (!state.teams.length){
+    box.innerHTML = "<p>チームがありません。teams.jsonを読み込んでください。</p>";
+  }
+  const totalNew = newCountFor(null, null);
+  $("new-summary").textContent = totalNew
+    ? "★ 新着の投稿が " + totalNew + "件あります。"
+    : "新着の投稿はありません。";
+  $("btn-mark-seen").classList.toggle("hidden", !totalNew);
+  for (const t of state.teams){
+    const chCount = (state.channelsByTeam[t.id] || []).length;
+    const nNew = newCountFor(t.id, null);
+    const sub = (chCount ? "チャネル " + chCount + "件" : "") +
+                (nNew ? "　新着 " + nNew + "件" : "");
+    const btn = makeButton(t.displayName, sub, () => {
+      state.team = t; renderChannels();
+    });
+    if (nNew) addNewBadge(btn);
+    box.appendChild(btn);
+  }
+  show("teams", "teams-title");
+  announce("チーム一覧。" + state.teams.length + "件あります。" +
+           (totalNew ? "新着の投稿が" + totalNew + "件あります。" : "新着はありません。"));
+}
+
+function renderChannels(){
+  crumb(state.team.displayName);
+  $("channels-title").textContent = state.team.displayName + " のチャネル";
+  const box = $("channels-list"); box.innerHTML = "";
+  const channels = state.channelsByTeam[state.team.id] || [];
+  if (!channels.length){
+    box.innerHTML = "<p>チャネルがありません。channels.jsonを読み込んでください。</p>";
+  }
+  for (const c of channels){
+    const posts = state.postsByChannel[state.team.id + "|" + c.id] || [];
+    const nNew = newCountFor(state.team.id, c.id);
+    const btn = makeButton(c.displayName,
+      "投稿 " + posts.length + "件" + (nNew ? "　新着 " + nNew + "件" : ""), () => {
+      state.channel = c; renderPosts();
+    });
+    if (nNew) addNewBadge(btn);
+    box.appendChild(btn);
+  }
+  show("channels", "channels-title");
+  announce(state.team.displayName + "のチャネル一覧。" + channels.length + "件あります。");
+}
+
+function sortedPosts(){
+  const posts = [...(state.postsByChannel[state.team.id + "|" + state.channel.id] || [])];
+  posts.sort((a,b) => new Date(a.createdDateTime||0) - new Date(b.createdDateTime||0));
+  if (state.order === "new") posts.reverse();
+  return posts;
+}
+function fmtDate(iso){
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (isNaN(d)) return "";
+  return d.toLocaleString("ja-JP", { month:"numeric", day:"numeric", weekday:"short",
+    hour:"numeric", minute:"2-digit" });
+}
+function authorOf(m){
+  return (m.from && m.from.user && m.from.user.displayName) ||
+         (m.from && m.from.application && m.from.application.displayName) || "名前不明";
+}
+function plainText(html){
+  const div = document.createElement("div");
+  div.innerHTML = html || "";
+  return (div.textContent || "").replace(/\s+/g, " ").trim();
+}
+function titleOf(m){
+  if (m.subject) return m.subject;
+  const t = plainText(m.body && m.body.content);
+  return t ? t.slice(0, 40) : "(本文なし)";
+}
+
+function renderPosts(){
+  crumb(state.team.displayName + " ＞ " + state.channel.displayName);
+  $("posts-title").textContent = state.channel.displayName + " の投稿";
+  state.posts = sortedPosts();
+  const box = $("posts-list"); box.innerHTML = "";
+  if (!state.posts.length){
+    box.innerHTML = "<p>投稿がありません。posts.jsonを読み込んでください。</p>";
+  }
+  state.posts.forEach((m, i) => {
+    const btn = makeButton(titleOf(m),
+      authorOf(m) + "　" + fmtDate(m.createdDateTime), () => {
+        state.postIndex = i; renderPost();
+      });
+    if (isNewPost(m)) addNewBadge(btn);
+    box.appendChild(btn);
+  });
+  show("posts", "posts-title");
+  announce(state.channel.displayName + "の投稿一覧。" + state.posts.length + "件あります。");
+}
+
+function renderPost(){
+  const m = state.posts[state.postIndex];
+  if (!m) return;
+  crumb(state.channel.displayName + "（" + (state.postIndex+1) + " / " + state.posts.length + "）");
+  $("post-title").textContent = titleOf(m);
+  $("post-meta").textContent = authorOf(m) + "　" + fmtDate(m.createdDateTime);
+  const body = $("post-body");
+  if (m.body && m.body.contentType === "html"){
+    body.innerHTML = m.body.content;
+    body.querySelectorAll("a").forEach(a => { a.target = "_blank"; a.rel = "noopener"; });
+  } else {
+    body.textContent = (m.body && m.body.content) || "";
+  }
+  const att = $("post-attach"); att.innerHTML = "";
+  const files = (m.attachments || []).filter(a => a.name);
+  if (files.length){
+    att.textContent = "添付ファイル: " + files.map(a => a.name).join("、");
+  }
+  $("btn-prev").disabled = state.postIndex <= 0;
+  $("btn-next").disabled = state.postIndex >= state.posts.length - 1;
+  show("post", "post-title");
+  announce((state.postIndex+1) + "件目。" + titleOf(m));
+}
+
+/* ---------- 操作 ---------- */
+$("btn-back").addEventListener("click", () => {
+  stopSpeech();
+  if (state.view === "settings"){ restoreView(state.settingsReturn); return; }
+  if (state.view === "channels") renderTeams();
+  else if (state.view === "posts") renderChannels();
+  else if (state.view === "post") renderPosts();
+  else if (state.view === "compose"){
+    if (state.composeType === "reply") renderPost(); else renderPosts();
+  }
+});
+function restoreView(v){
+  if (v === "teams") renderTeams();
+  else if (v === "channels") renderChannels();
+  else if (v === "posts") renderPosts();
+  else if (v === "post") renderPost();
+  else show("load", "load-title");
+}
+$("btn-prev").addEventListener("click", () => {
+  if (state.postIndex > 0){ state.postIndex--; renderPost(); }
+});
+$("btn-next").addEventListener("click", () => {
+  if (state.postIndex < state.posts.length - 1){ state.postIndex++; renderPost(); }
+});
+
+/* ---------- 投稿・返信の作成 ---------- */
+function openCompose(type){
+  state.composeType = type;
+  const m = state.posts[state.postIndex];
+  $("compose-title").textContent = type === "reply" ? "返信を作る" : "新しく投稿する";
+  $("compose-dest").textContent = "宛先: " + state.team.displayName + " ＞ " + state.channel.displayName +
+    (type === "reply" && m ? "（「" + titleOf(m) + "」への返信）" : "");
+  $("compose-subject-wrap").classList.toggle("hidden", type === "reply");
+  $("compose-subject").value = "";
+  $("compose-body").value = "";
+  $("compose-status").textContent = "";
+  crumb(type === "reply" ? "返信を作る" : "新しく投稿する");
+  show("compose", "compose-title");
+}
+$("btn-new-post").addEventListener("click", () => openCompose("post"));
+$("btn-reply").addEventListener("click", () => openCompose("reply"));
+$("btn-compose-cancel").addEventListener("click", () => {
+  if (state.composeType === "reply") renderPost(); else renderPosts();
+});
+$("btn-compose-send").addEventListener("click", async () => {
+  const body = $("compose-body").value.trim();
+  if (!body){ $("compose-status").textContent = "本文を入力してください。"; $("compose-body").focus(); return; }
+  const m = state.posts[state.postIndex];
+  const payload = {
+    type: state.composeType,
+    teamId: state.team.id,
+    channelId: state.channel.id,
+    messageId: state.composeType === "reply" && m ? m.id : "",
+    subject: state.composeType === "post" ? $("compose-subject").value.trim() : "",
+    body: body,
+    createdAt: new Date().toISOString()
+  };
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  const name = "outbox-" + stamp + ".json";
+  const file = new File([JSON.stringify(payload)], name, { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })){
+    try {
+      await navigator.share({ files: [file], title: name });
+      $("compose-status").textContent = "共有画面でOneDriveの teams viewer / outbox に保存してください。";
+      announce("共有画面を開きました。OneDriveのoutboxフォルダーに保存してください。");
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError"){
+        $("compose-status").textContent = "保存をやめました。本文は残っています。";
+        return;
+      }
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  $("compose-status").textContent = name + " をダウンロードしました。OneDriveの teams viewer / outbox へ移動してください。";
+  announce("送信ファイルをダウンロードしました。OneDriveのoutboxフォルダーへ移動してください。");
+});
+
+$("btn-request-sync").addEventListener("click", async () => {
+  const payload = { type: "sync", teamId: "", channelId: "", messageId: "",
+                    subject: "", body: "", createdAt: new Date().toISOString() };
+  const stamp = new Date().toISOString().replace(/[-:T]/g, "").slice(0, 14);
+  const name = "outbox-sync-" + stamp + ".json";
+  const file = new File([JSON.stringify(payload)], name, { type: "application/json" });
+  if (navigator.canShare && navigator.canShare({ files: [file] })){
+    try {
+      await navigator.share({ files: [file], title: name });
+      $("sync-status").textContent = "共有画面でOneDriveの teams viewer / outbox に保存してください。少し待ってからJSONを読み込み直すと新しくなります。";
+      announce("更新のお願いを作りました。OneDriveのoutboxに保存してください。");
+      return;
+    } catch (e) {
+      if (e && e.name === "AbortError"){
+        $("sync-status").textContent = "更新のお願いをやめました。";
+        return;
+      }
+    }
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(file);
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  $("sync-status").textContent = name + " をダウンロードしました。OneDriveの teams viewer / outbox へ移動してください。";
+});
+
+$("btn-mark-seen").addEventListener("click", () => {
+  localStorage.setItem("tv-last-seen", new Date().toISOString());
+  announce("新着をすべて見たことにしました。");
+  renderTeams();
+});
+
+/* ---------- 読み上げ ---------- */
+function stopSpeech(){ if ("speechSynthesis" in window) speechSynthesis.cancel(); }
+$("btn-read").addEventListener("click", () => {
+  const m = state.posts[state.postIndex];
+  if (!m || !("speechSynthesis" in window)) return;
+  stopSpeech();
+  const text = titleOf(m) + "。" + authorOf(m) + "、" + fmtDate(m.createdDateTime) + "。" +
+               plainText(m.body && m.body.content);
+  const u = new SpeechSynthesisUtterance(text);
+  u.lang = "ja-JP";
+  speechSynthesis.speak(u);
+});
+$("btn-stop").addEventListener("click", stopSpeech);
+
+/* ---------- 設定 ---------- */
+$("btn-settings").addEventListener("click", () => {
+  state.settingsReturn = state.view;
+  show("settings", "settings-title");
+  syncSettingsButtons();
+});
+function syncSettingsButtons(){
+  const size = getComputedStyle(document.documentElement).getPropertyValue("--font-size").trim();
+  document.querySelectorAll("#font-row button").forEach(b =>
+    b.setAttribute("aria-pressed", (b.dataset.font + "px") === size ? "true" : "false"));
+  document.querySelectorAll("#theme-row button").forEach(b =>
+    b.setAttribute("aria-pressed", document.body.classList.contains(b.dataset.theme) ||
+      (b.dataset.theme === "" && !document.body.className) ? "true" : "false"));
+  document.querySelectorAll("#order-row button").forEach(b =>
+    b.setAttribute("aria-pressed", b.dataset.order === state.order ? "true" : "false"));
+}
+document.querySelectorAll("#font-row button").forEach(b => b.addEventListener("click", () => {
+  document.documentElement.style.setProperty("--font-size", b.dataset.font + "px");
+  localStorage.setItem("tv-font", b.dataset.font); syncSettingsButtons();
+}));
+document.querySelectorAll("#theme-row button").forEach(b => b.addEventListener("click", () => {
+  document.body.className = b.dataset.theme;
+  localStorage.setItem("tv-theme", b.dataset.theme); syncSettingsButtons();
+}));
+document.querySelectorAll("#order-row button").forEach(b => b.addEventListener("click", () => {
+  state.order = b.dataset.order;
+  localStorage.setItem("tv-order", state.order); syncSettingsButtons();
+}));
+
+/* 保存済み設定の復元 */
+const savedFont = localStorage.getItem("tv-font");
+if (savedFont) document.documentElement.style.setProperty("--font-size", savedFont + "px");
+const savedTheme = localStorage.getItem("tv-theme");
+if (savedTheme) document.body.className = savedTheme;
+
+/* ---------- サンプルデータ（架空） ---------- */
+$("btn-sample").addEventListener("click", () => {
+  ingest("teams.json", { value: [
+    { id:"t1", displayName:"サンプル学級" },
+    { id:"t2", displayName:"サンプル部活動" }
+  ]});
+  ingest("channels.json", [
+    { teamId:"t1", channels:[ {id:"c1", displayName:"General"}, {id:"c2", displayName:"連絡"} ] },
+    { teamId:"t2", channels:[ {id:"c3", displayName:"General"} ] }
+  ]);
+  ingest("posts.json", [
+    { teamId:"t1", channelId:"c1", messages:[
+      { id:"m1", messageType:"message", subject:"明日の持ち物",
+        from:{user:{displayName:"先生（サンプル）"}}, createdDateTime:"2026-12-26T09:00:00+09:00",
+        body:{ contentType:"html", content:"<p>明日は<b>体操服</b>を持ってきてください。</p>" },
+        attachments:[{name:"持ち物リスト.docx"}] },
+      { id:"m2", messageType:"message", subject:"",
+        from:{user:{displayName:"生徒（サンプル）"}}, createdDateTime:"2026-12-26T10:30:00+09:00",
+        body:{ contentType:"html", content:"<p>分かりました。ありがとうございます。</p>" },
+        attachments:[] },
+      { id:"m3", messageType:"systemEventMessage",
+        from:{user:{displayName:"システム"}}, createdDateTime:"2026-12-26T11:00:00+09:00",
+        body:{ contentType:"html", content:"<p>メンバーが追加されました</p>" }, attachments:[] }
+    ]},
+    { teamId:"t1", channelId:"c2", messages:[
+      { id:"m4", messageType:"message", subject:"校外学習のお知らせ",
+        from:{user:{displayName:"先生（サンプル）"}}, createdDateTime:"2026-12-25T15:00:00+09:00",
+        body:{ contentType:"html", content:"<p>来週の校外学習は9時に集合です。</p>" }, attachments:[] }
+    ]},
+    { teamId:"t2", channelId:"c3", messages:[] }
+  ]);
+  $("load-status").textContent = "サンプルデータを読み込みました";
+  renderTeams();
+});
+</script>
+</body>
+</html>
