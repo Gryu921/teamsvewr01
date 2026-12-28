@@ -137,6 +137,8 @@
     <h1 id="post-title" tabindex="-1">投稿</h1>
     <p class="post-meta" id="post-meta"></p>
     <div class="post-body" id="post-body"></div>
+    <h2 id="replies-heading" tabindex="-1">返信（Alt+E）</h2>
+    <div id="post-replies"></div>
     <h2 id="links-heading" tabindex="-1">本文中のリンク（Alt+L）</h2>
     <ul class="links" id="post-links" data-list="post-links"></ul>
     <h2 id="attach-heading" tabindex="-1">添付ファイル（Alt+F）</h2>
@@ -201,6 +203,7 @@
     </ul>
     <h2>投稿を見ているとき</h2>
     <ul>
+      <li><kbd>Alt+E</kbd>：返信一覧へ</li>
       <li><kbd>Alt+R</kbd>：この投稿に返信する</li>
       <li><kbd>Alt+W</kbd>：新しく投稿する</li>
       <li><kbd>Alt+,</kbd>：前の投稿、<kbd>Alt+.</kbd>：次の投稿</li>
@@ -330,7 +333,10 @@ function ingest(name, data){
   } else if (lower.includes("post")){
     for (const entry of asArray(data)){
       state.postsByChannel[entry.teamId + "|" + entry.channelId] =
-        asArray(entry.messages).filter(m => m.messageType !== "systemEventMessage" && !m.deletedDateTime);
+        asArray(entry.messages)
+          .filter(m => m.messageType !== "systemEventMessage" && !m.deletedDateTime)
+          .map(m => ({ ...m, replies: asArray(m.replies)
+            .filter(r => r.messageType !== "systemEventMessage" && !r.deletedDateTime) }));
     }
   }
 }
@@ -345,6 +351,12 @@ function allPosts(){
       out.push({ m, teamId, channelId,
                  teamName: team ? team.displayName : "",
                  channelName: channel ? channel.displayName : "" });
+      for (const r of (m.replies || [])){
+        out.push({ m: r, teamId, channelId, isReply: true, parentId: m.id,
+                   parentTitle: titleOf(m),
+                   teamName: team ? team.displayName : "",
+                   channelName: channel ? channel.displayName : "" });
+      }
     }
   }
   out.sort((a,b) => new Date(b.m.createdDateTime||0) - new Date(a.m.createdDateTime||0));
@@ -497,8 +509,9 @@ function openPost(teamId, channelId, messageId){
 function postButton(p, showPlace, index){
   const sub = (showPlace ? p.teamName + " ＞ " + p.channelName + "　" : "") +
               authorOf(p.m) + "　" + fmtDate(p.m.createdDateTime);
-  const btn = makeButton(withKey(index || 0, titleOf(p.m)), sub,
-    () => openPost(p.teamId, p.channelId, p.m.id), "post-" + p.m.id);
+  const label = p.isReply ? "返信：" + titleOf(p.m) + "（元の投稿：" + p.parentTitle + "）" : titleOf(p.m);
+  const btn = makeButton(withKey(index || 0, label), sub,
+    () => openPost(p.teamId, p.channelId, p.isReply ? p.parentId : p.m.id), "post-" + p.m.id);
   if (isNewPost(p.m)) addNewBadge(btn);
   return btn;
 }
@@ -559,7 +572,7 @@ function renderChannels(){
   if (!channels.length) box.innerHTML = "<p>チャネルがありません。</p>";
   channels.forEach((c, i) => {
     const posts = state.postsByChannel[state.team.id + "|" + c.id] || [];
-    const nNew = posts.filter(isNewPost).length;
+    const nNew = posts.filter(m => isNewPost(m) || (m.replies || []).some(isNewPost)).length;
     const btn = makeButton(withKey(i, c.displayName),
       "投稿 " + posts.length + "件" + (nNew ? "　新着 " + nNew + "件" : ""),
       () => { state.channel = c; renderPosts(); }, "channel-" + c.id);
@@ -582,9 +595,11 @@ function renderPosts(){
   const box = $("posts-list"); box.innerHTML = "";
   if (!state.posts.length) box.innerHTML = "<p>投稿がありません。</p>";
   state.posts.forEach((m, i) => {
-    const btn = makeButton(withKey(i, titleOf(m)), authorOf(m) + "　" + fmtDate(m.createdDateTime),
+    const nReplies = (m.replies || []).length;
+    const btn = makeButton(withKey(i, titleOf(m)),
+      authorOf(m) + "　" + fmtDate(m.createdDateTime) + (nReplies ? "　返信 " + nReplies + "件" : ""),
       () => { state.postIndex = i; renderPost(); }, "post-" + m.id);
-    if (isNewPost(m)) addNewBadge(btn);
+    if (isNewPost(m) || (m.replies || []).some(isNewPost)) addNewBadge(btn);
     box.appendChild(btn);
   });
   state.activeList = "posts-list";
@@ -611,6 +626,25 @@ function renderPost(){
   const body = $("post-body");
   if (m.body && m.body.contentType === "html") sanitizeInto(body, m.body.content);
   else body.textContent = (m.body && m.body.content) || "";
+
+  /* 返信一覧（古い順） */
+  const replies = [...(m.replies || [])]
+    .sort((a,b) => new Date(a.createdDateTime||0) - new Date(b.createdDateTime||0));
+  const repBox = $("post-replies"); repBox.innerHTML = "";
+  if (!replies.length) repBox.innerHTML = "<p>返信はありません。</p>";
+  replies.forEach((r, i) => {
+    const art = document.createElement("article");
+    const h = document.createElement("h3");
+    h.textContent = "返信 " + (i + 1) + "　" + authorOf(r) + "　" + fmtDate(r.createdDateTime) +
+                    (isNewPost(r) ? "　★ 新着" : "");
+    const div = document.createElement("div");
+    div.className = "post-body";
+    if (r.body && r.body.contentType === "html") sanitizeInto(div, r.body.content);
+    else div.textContent = (r.body && r.body.content) || "";
+    art.appendChild(h); art.appendChild(div);
+    repBox.appendChild(art);
+  });
+  $("replies-heading").textContent = "返信 " + replies.length + "件（Alt+E）";
 
   /* 本文中のリンクを一覧にする（PC-Talkerのリンク移動でも拾える） */
   const linkBox = $("post-links"); linkBox.innerHTML = "";
@@ -653,6 +687,7 @@ function renderPost(){
   $("btn-next").disabled = state.postIndex >= state.posts.length - 1;
   show("post", "post-title");
   announce((state.postIndex + 1) + "件目。" + titleOf(m) + "。" + authorOf(m) + "。" +
+           "返信が" + replies.length + "件、" +
            (seen.size ? "リンクが" + seen.size + "件、" : "") +
            (files.length ? "添付ファイルが" + files.length + "件あります。" : ""));
 }
@@ -860,6 +895,12 @@ function jumpReply(){
   if (state.view === "post" && state.posts[state.postIndex]){ openCompose("reply"); }
   else { announce("返信するには、先に投稿を開いてください。"); }
 }
+function jumpReplies(){
+  if (state.view !== "post"){ announce("返信一覧は、投稿を開いているときに使えます。"); return; }
+  $("replies-heading").focus();
+  const m = state.posts[state.postIndex];
+  announce("返信一覧。" + ((m && m.replies) ? m.replies.length : 0) + "件あります。");
+}
 function jumpLinks(){
   if (state.view !== "post"){ announce("リンク一覧は、投稿を開いているときに使えます。"); return; }
   if (!focusFirstIn("post-links", "links-heading", "この投稿にリンクはありません。")) return;
@@ -913,6 +954,7 @@ document.addEventListener("keydown", ev => {
       KeyP: jumpPosts,
       KeyW: jumpNewPost,
       KeyR: jumpReply,
+      KeyE: jumpReplies,
       KeyL: jumpLinks,
       KeyF: jumpAttachments,
       KeyB: goBack,
@@ -1039,7 +1081,11 @@ $("btn-sample").addEventListener("click", () => {
         from:{user:{displayName:"同僚（サンプル）"}}, createdDateTime:iso(2),
         body:{ contentType:"html",
           content:"<p>資料を添付しました。詳しくは<a href=\"https://example.com/\">案内ページ</a>を見てください。</p>" },
-        attachments:[{ name:"会議資料.docx", contentUrl:"https://example.com/" }] },
+        attachments:[{ name:"会議資料.docx", contentUrl:"https://example.com/" }],
+        replies:[{ id:"r1", messageType:"message", subject:"",
+          from:{user:{displayName:"同僚（サンプル）"}}, createdDateTime:iso(1),
+          body:{ contentType:"html", content:"<p>確認しました。ありがとうございます。</p>" },
+          attachments:[] }] },
       { id:"m2", messageType:"message", subject:"",
         from:{user:{displayName:"管理職（サンプル）"}}, createdDateTime:iso(5),
         body:{ contentType:"html", content:"<p>明日の朝会は9時からです。</p>" }, attachments:[] }
