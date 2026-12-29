@@ -109,6 +109,10 @@
       <button id="btn-outlook" class="band-btn" type="button">Outlook（デスクトップ版）を開く（Alt+O）</button>
       <button id="btn-outlook-web" type="button">Outlook（Web版）を開く</button>
     </p>
+    <h2 id="chat-heading" tabindex="-1">チャットの新着（Alt+J）</h2>
+    <p id="chat-note"></p>
+    <div id="chat-list" class="list" data-list="chat-list"></div>
+    <p><button id="btn-home-chats" type="button">チャット一覧を開く（Alt+J）</button></p>
     <h2 id="mention-heading" tabindex="-1">自分宛てのメンション（Alt+A）</h2>
     <p id="mention-note"></p>
     <div id="mention-list" class="list" data-list="mention-list"></div>
@@ -118,6 +122,18 @@
     <div class="list">
       <button id="btn-home-teams" type="button">チーム一覧を開く（Alt+T）</button>
     </div>
+  </section>
+
+  <!-- チャット一覧 -->
+  <section id="view-chats" class="hidden" aria-labelledby="chats-title">
+    <h1 id="chats-title" tabindex="-1">チャットを選ぶ</h1>
+    <div id="chats-list" class="list" data-list="chats-list"></div>
+  </section>
+
+  <!-- チャット1件 -->
+  <section id="view-chat" class="hidden" aria-labelledby="chat-title">
+    <h1 id="chat-title" tabindex="-1">チャット</h1>
+    <div id="chat-messages"></div>
   </section>
 
   <!-- チーム一覧 -->
@@ -189,6 +205,7 @@
       <li><kbd>Alt+N</kbd>：新着の投稿一覧へ</li>
       <li><kbd>Alt+A</kbd>：自分宛てのメンション一覧へ</li>
       <li><kbd>Alt+O</kbd>：Outlook（デスクトップ版）を開く。未読メールの一覧はホームにあります</li>
+      <li><kbd>Alt+J</kbd>：チャット一覧</li>
       <li><kbd>Alt+T</kbd>：チーム一覧</li>
       <li><kbd>Alt+C</kbd>：今のチームのチャネル一覧</li>
       <li><kbd>Alt+P</kbd>：今のチャネルの投稿一覧</li>
@@ -271,7 +288,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  teams: [], channelsByTeam: {}, postsByChannel: {}, mail: [],
+  teams: [], channelsByTeam: {}, postsByChannel: {}, mail: [], chats: [], chat: null,
   view: "setup", team: null, channel: null, posts: [], postIndex: 0,
   composeType: "post", helpReturn: "home", sample: false,
   activeList: "new-list", shortcutReturn: null,
@@ -289,7 +306,7 @@ function crumb(text){ $("crumb").textContent = text; }
 
 function show(view, focusId){
   state.view = view;
-  for (const v of ["setup","home","teams","channels","posts","post","compose","help","shortcuts"]){
+  for (const v of ["setup","home","teams","channels","posts","post","compose","help","shortcuts","chats","chat"]){
     $("view-"+v).classList.toggle("hidden", v !== view);
   }
   $("btn-back").classList.toggle("hidden", view === "setup" || view === "home" || view === "shortcuts");
@@ -331,7 +348,21 @@ function asArray(data){
 }
 function ingest(name, data){
   const lower = name.toLowerCase();
-  if (lower.includes("mail")){
+  if (lower.includes("chat")){
+    state.chats = asArray(data).map(c => ({
+      chatId: c.chatId || c.id || "",
+      chatType: c.chatType || "",
+      topic: c.topic || "",
+      members: asArray(c.members),
+      messages: asArray(c.messages)
+        .filter(m => m.messageType !== "systemEventMessage" && !m.deletedDateTime)
+        .sort((a,b) => new Date(a.createdDateTime||0) - new Date(b.createdDateTime||0))
+    })).filter(c => c.messages.length);
+    state.chats.sort((a,b) => {
+      const la = a.messages[a.messages.length-1], lb = b.messages[b.messages.length-1];
+      return new Date(lb.createdDateTime||0) - new Date(la.createdDateTime||0);
+    });
+  } else if (lower.includes("mail")){
     state.mail = asArray(data).map(m => ({
       subject: m.subject || "(件名なし)",
       from: (m.from && m.from.emailAddress && (m.from.emailAddress.name || m.from.emailAddress.address)) ||
@@ -555,6 +586,24 @@ function renderHome(focus){
       m.from + "　" + fmtDate(m.receivedDateTime), openOutlookDesktop, "mail-" + i));
   });
 
+  const chatFresh = [];
+  for (const c of state.chats){
+    for (const m of c.messages){ if (isNewPost(m)) chatFresh.push({ c, m }); }
+  }
+  chatFresh.sort((a,b) => new Date(b.m.createdDateTime||0) - new Date(a.m.createdDateTime||0));
+  $("chat-heading").textContent = "チャットの新着 " + chatFresh.length + "件（Alt+J）";
+  $("chat-note").textContent = state.chats.length ?
+    (chatFresh.length ? "" : "チャットの新着はありません。") :
+    "チャット情報はまだありません。同期が終わると表示されます。";
+  const chatBox = $("chat-list"); chatBox.innerHTML = "";
+  chatFresh.slice(0, 30).forEach((x, i) => {
+    const btn = makeButton(withKey(i, chatName(x.c) + "：" + titleOf(x.m)),
+      authorOf(x.m) + "　" + fmtDate(x.m.createdDateTime),
+      () => openChat(x.c), "chatmsg-" + x.m.id);
+    addNewBadge(btn);
+    chatBox.appendChild(btn);
+  });
+
   const mBox = $("mention-list"); mBox.innerHTML = "";
   if (!myName()){
     $("mention-note").textContent =
@@ -574,6 +623,54 @@ function renderHome(focus){
   if (focus !== false){
     announce("ホーム。" + $("home-summary").textContent);
   }
+}
+function chatName(c){
+  if (c.topic) return c.topic;
+  const names = (c.members || []).map(m =>
+    (m.displayName) || (m.user && m.user.displayName) || "").filter(Boolean);
+  const others = names.filter(n => n !== myName());
+  if (others.length) return others.join("、");
+  return c.chatType === "group" ? "グループチャット" : "チャット";
+}
+function openChat(c){
+  state.chat = c;
+  crumb("チャット ＞ " + chatName(c));
+  $("chat-title").textContent = chatName(c);
+  const box = $("chat-messages"); box.innerHTML = "";
+  if (!c.messages.length) box.innerHTML = "<p>メッセージはありません。</p>";
+  c.messages.forEach((m, i) => {
+    const art = document.createElement("article");
+    const h = document.createElement("h2");
+    h.textContent = (i + 1) + "　" + authorOf(m) + "　" + fmtDate(m.createdDateTime) +
+                    (isNewPost(m) ? "　★ 新着" : "");
+    const div = document.createElement("div");
+    div.className = "post-body";
+    if (m.body && m.body.contentType === "html") sanitizeInto(div, m.body.content);
+    else div.textContent = (m.body && m.body.content) || "";
+    art.appendChild(h); art.appendChild(div);
+    box.appendChild(art);
+  });
+  state.activeList = "chats-list";
+  show("chat", "chat-title");
+  announce(chatName(c) + "。メッセージが" + c.messages.length + "件あります。古い順です。");
+}
+function renderChats(){
+  crumb("チャット一覧");
+  const box = $("chats-list"); box.innerHTML = "";
+  if (!state.chats.length) box.innerHTML = "<p>チャットがありません。データの同期を待ってから読み直してください。</p>";
+  state.chats.forEach((c, i) => {
+    const last = c.messages[c.messages.length - 1];
+    const nNew = c.messages.filter(isNewPost).length;
+    const btn = makeButton(withKey(i, chatName(c)),
+      (last ? titleOf(last) + "　" + fmtDate(last.createdDateTime) : "") +
+      (nNew ? "　新着 " + nNew + "件" : ""),
+      () => openChat(c), "chat-" + c.chatId);
+    if (nNew) addNewBadge(btn);
+    box.appendChild(btn);
+  });
+  state.activeList = "chats-list";
+  show("chats", "chats-title");
+  announce("チャット一覧。" + state.chats.length + "件あります。新しい順です。");
 }
 function renderTeams(){
   crumb("チーム一覧");
@@ -787,7 +884,9 @@ async function requestSync(){
 function goBack(){
   if (state.view === "shortcuts"){ closeShortcuts(); return; }
   if (state.view === "help"){ restoreView(state.helpReturn); return; }
-  if (state.view === "teams") renderHome();
+  if (state.view === "chats") renderHome();
+  else if (state.view === "chat") renderChats();
+  else if (state.view === "teams") renderHome();
   else if (state.view === "channels") renderTeams();
   else if (state.view === "posts") renderChannels();
   else if (state.view === "post") renderPosts();
@@ -796,7 +895,9 @@ function goBack(){
   }
 }
 function restoreView(v){
-  if (v === "teams") renderTeams();
+  if (v === "chats") renderChats();
+  else if (v === "chat" && state.chat) openChat(state.chat);
+  else if (v === "teams") renderTeams();
   else if (v === "channels") renderChannels();
   else if (v === "posts") renderPosts();
   else if (v === "post") renderPost();
@@ -806,6 +907,7 @@ function restoreView(v){
 $("btn-back").addEventListener("click", goBack);
 $("btn-home-teams").addEventListener("click", renderTeams);
 $("btn-outlook").addEventListener("click", openOutlookDesktop);
+$("btn-home-chats").addEventListener("click", renderChats);
 $("btn-outlook-web").addEventListener("click", openOutlookWeb);
 $("btn-shortcuts").addEventListener("click", toggleShortcuts);
 $("btn-help").addEventListener("click", () => {
@@ -987,6 +1089,7 @@ document.addEventListener("keydown", ev => {
       KeyN: () => jumpHomeSection("new-list", "new-heading", "新着の投稿"),
       KeyA: () => jumpHomeSection("mention-list", "mention-heading", "自分宛てのメンション"),
       KeyO: openOutlookDesktop,
+      KeyJ: () => renderChats(),
       KeyT: () => renderTeams(),
       KeyC: jumpChannels,
       KeyP: jumpPosts,
@@ -1103,6 +1206,15 @@ $("btn-grant").addEventListener("click", async () => {
 /* ---------- サンプルデータ（架空） ---------- */
 $("btn-sample").addEventListener("click", () => {
   state.sample = true;
+  ingest("chats.json", [
+    { chatId:"chat1", chatType:"oneOnOne", topic:"", members:[{displayName:"サンプル先生"}],
+      messages:[
+        { id:"cm1", messageType:"message", createdDateTime:new Date(Date.now()-7200000).toISOString(),
+          from:{user:{displayName:"サンプル先生"}}, body:{contentType:"text", content:"明日の会議は10時からです。"} },
+        { id:"cm2", messageType:"message", createdDateTime:new Date().toISOString(),
+          from:{user:{displayName:"サンプル先生"}}, body:{contentType:"text", content:"資料を送りました。確認をお願いします。"} }
+      ] }
+  ]);
   ingest("mail.json", [
     { subject:"サンプル：会議の日程について", fromName:"サンプル先生", receivedDateTime:new Date().toISOString(), isRead:false },
     { subject:"サンプル：提出物のお知らせ", fromName:"サンプル事務", receivedDateTime:new Date(Date.now()-3600000).toISOString(), isRead:false }
