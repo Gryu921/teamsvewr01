@@ -630,6 +630,9 @@ function chatName(c){
     (m.displayName) || (m.user && m.user.displayName) || "").filter(Boolean);
   const others = names.filter(n => n !== myName());
   if (others.length) return others.join("、");
+  const authors = [...new Set((c.messages || []).map(authorOf))]
+    .filter(n => n && n !== "名前不明" && n !== myName());
+  if (authors.length) return authors.join("、");
   return c.chatType === "group" ? "グループチャット" : "チャット";
 }
 function openChat(c){
