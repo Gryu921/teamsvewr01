@@ -102,6 +102,13 @@
       <button id="btn-mark-seen" type="button">新着をすべて見たことにする</button>
       <button id="btn-reload" type="button">データを読み直す（F2）</button>
     </p>
+    <h2 id="mail-heading" tabindex="-1">未読メール（Alt+OでOutlookを開く）</h2>
+    <p id="mail-note"></p>
+    <div id="mail-list" class="list" data-list="mail-list"></div>
+    <p>
+      <button id="btn-outlook" class="band-btn" type="button">Outlook（デスクトップ版）を開く（Alt+O）</button>
+      <button id="btn-outlook-web" type="button">Outlook（Web版）を開く</button>
+    </p>
     <h2 id="mention-heading" tabindex="-1">自分宛てのメンション（Alt+A）</h2>
     <p id="mention-note"></p>
     <div id="mention-list" class="list" data-list="mention-list"></div>
@@ -181,6 +188,7 @@
       <li><kbd>Alt+M</kbd>：ホーム</li>
       <li><kbd>Alt+N</kbd>：新着の投稿一覧へ</li>
       <li><kbd>Alt+A</kbd>：自分宛てのメンション一覧へ</li>
+      <li><kbd>Alt+O</kbd>：Outlook（デスクトップ版）を開く。未読メールの一覧はホームにあります</li>
       <li><kbd>Alt+T</kbd>：チーム一覧</li>
       <li><kbd>Alt+C</kbd>：今のチームのチャネル一覧</li>
       <li><kbd>Alt+P</kbd>：今のチャネルの投稿一覧</li>
@@ -263,7 +271,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const state = {
-  teams: [], channelsByTeam: {}, postsByChannel: {},
+  teams: [], channelsByTeam: {}, postsByChannel: {}, mail: [],
   view: "setup", team: null, channel: null, posts: [], postIndex: 0,
   composeType: "post", helpReturn: "home", sample: false,
   activeList: "new-list", shortcutReturn: null,
@@ -323,6 +331,15 @@ function asArray(data){
 }
 function ingest(name, data){
   const lower = name.toLowerCase();
+  if (lower.includes("mail")){
+    state.mail = asArray(data).map(m => ({
+      subject: m.subject || "(件名なし)",
+      from: (m.from && m.from.emailAddress && (m.from.emailAddress.name || m.from.emailAddress.address)) ||
+            m.fromName || m.sender || "差出人不明",
+      receivedDateTime: m.receivedDateTime || m.received || "",
+      isRead: !!m.isRead
+    })).sort((a,b) => new Date(b.receivedDateTime||0) - new Date(a.receivedDateTime||0));
+  } else
   if (lower.includes("team")){
     state.teams = asArray(data).map(t => ({ id:t.id, displayName:t.displayName || "(名前なし)" }));
   } else if (lower.includes("channel")){
@@ -524,8 +541,19 @@ function renderHome(focus){
   const mentions = posts.filter(p => isMention(p.m));
   $("home-summary").textContent =
     (fresh.length ? "★ 新着の投稿が " + fresh.length + "件あります。" : "新着の投稿はありません。") +
-    (myName() ? "　自分宛てのメンションは " + mentions.length + "件です。" : "");
+    (myName() ? "　自分宛てのメンションは " + mentions.length + "件です。" : "") +
+    "　未読メールは " + state.mail.filter(m => !m.isRead).length + "件です。";
   $("btn-mark-seen").classList.toggle("hidden", !fresh.length);
+  const unread = state.mail.filter(m => !m.isRead);
+  $("mail-heading").textContent = "未読メール " + unread.length + "件（Alt+OでOutlookを開く）";
+  $("mail-note").textContent = state.mail.length ?
+    (unread.length ? "件名と差出人の一覧です。読むときはOutlookを開いてください。" : "未読メールはありません。") :
+    "メール情報はまだありません。同期が終わると表示されます。";
+  const mailBox = $("mail-list"); mailBox.innerHTML = "";
+  unread.slice(0, 30).forEach((m, i) => {
+    mailBox.appendChild(makeButton(withKey(i, m.subject),
+      m.from + "　" + fmtDate(m.receivedDateTime), openOutlookDesktop, "mail-" + i));
+  });
 
   const mBox = $("mention-list"); mBox.innerHTML = "";
   if (!myName()){
@@ -777,6 +805,8 @@ function restoreView(v){
 }
 $("btn-back").addEventListener("click", goBack);
 $("btn-home-teams").addEventListener("click", renderTeams);
+$("btn-outlook").addEventListener("click", openOutlookDesktop);
+$("btn-outlook-web").addEventListener("click", openOutlookWeb);
 $("btn-shortcuts").addEventListener("click", toggleShortcuts);
 $("btn-help").addEventListener("click", () => {
   state.helpReturn = state.view;
@@ -873,6 +903,13 @@ function activateListItem(index){
   item.click();
   return true;
 }
+function openOutlookDesktop(){
+  announce("Outlookを開きます。確認の画面が出たら、開くを選んでください。");
+  window.location.href = "ms-outlook:";
+}
+function openOutlookWeb(){
+  window.open("https://outlook.office.com/mail/", "_blank", "noopener");
+}
 function jumpHomeSection(listId, headingId, label){
   renderHome(false);
   const ok = focusFirstIn(listId, headingId, label + "はありません。");
@@ -949,6 +986,7 @@ document.addEventListener("keydown", ev => {
       KeyM: () => renderHome(),
       KeyN: () => jumpHomeSection("new-list", "new-heading", "新着の投稿"),
       KeyA: () => jumpHomeSection("mention-list", "mention-heading", "自分宛てのメンション"),
+      KeyO: openOutlookDesktop,
       KeyT: () => renderTeams(),
       KeyC: jumpChannels,
       KeyP: jumpPosts,
@@ -1065,6 +1103,10 @@ $("btn-grant").addEventListener("click", async () => {
 /* ---------- サンプルデータ（架空） ---------- */
 $("btn-sample").addEventListener("click", () => {
   state.sample = true;
+  ingest("mail.json", [
+    { subject:"サンプル：会議の日程について", fromName:"サンプル先生", receivedDateTime:new Date().toISOString(), isRead:false },
+    { subject:"サンプル：提出物のお知らせ", fromName:"サンプル事務", receivedDateTime:new Date(Date.now()-3600000).toISOString(), isRead:false }
+  ]);
   ingest("teams.json", { value:[
     { id:"t1", displayName:"サンプル職員室" },
     { id:"t2", displayName:"サンプル委員会" }
