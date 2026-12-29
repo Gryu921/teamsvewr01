@@ -100,7 +100,6 @@
     <p id="home-summary" role="status"></p>
     <p>
       <button id="btn-mark-seen" type="button">新着をすべて見たことにする</button>
-      <button id="btn-reload" type="button">データを読み直す（F2）</button>
     </p>
     <h2 id="mail-heading" tabindex="-1">未読メール（Alt+OでOutlookを開く）</h2>
     <p id="mail-note"></p>
@@ -113,9 +112,11 @@
     <p id="chat-note"></p>
     <div id="chat-list" class="list" data-list="chat-list"></div>
     <p><button id="btn-home-chats" type="button">チャット一覧を開く（Alt+J）</button></p>
-    <h2 id="mention-heading" tabindex="-1">自分宛てのメンション（Alt+A）</h2>
-    <p id="mention-note"></p>
-    <div id="mention-list" class="list" data-list="mention-list"></div>
+    <div id="mention-section" class="hidden">
+      <h2 id="mention-heading" tabindex="-1">自分宛てのメンション（Alt+A）</h2>
+      <p id="mention-note"></p>
+      <div id="mention-list" class="list" data-list="mention-list"></div>
+    </div>
     <h2 id="new-heading" tabindex="-1">新着の投稿（すべてのチーム）（Alt+N）</h2>
     <div id="new-list" class="list" data-list="new-list"></div>
     <h2>チームから見る</h2>
@@ -572,13 +573,12 @@ function renderHome(focus){
   const mentions = posts.filter(p => isMention(p.m));
   $("home-summary").textContent =
     (fresh.length ? "★ 新着の投稿が " + fresh.length + "件あります。" : "新着の投稿はありません。") +
-    (myName() ? "　自分宛てのメンションは " + mentions.length + "件です。" : "") +
     "　未読メールは " + state.mail.filter(m => !m.isRead).length + "件です。";
   $("btn-mark-seen").classList.toggle("hidden", !fresh.length);
   const unread = state.mail.filter(m => !m.isRead);
   $("mail-heading").textContent = "未読メール " + unread.length + "件（Alt+OでOutlookを開く）";
   $("mail-note").textContent = state.mail.length ?
-    (unread.length ? "件名と差出人の一覧です。読むときはOutlookを開いてください。" : "未読メールはありません。") :
+    (unread.length ? "" : "未読メールはありません。") :
     "メール情報はまだありません。同期が終わると表示されます。";
   const mailBox = $("mail-list"); mailBox.innerHTML = "";
   unread.slice(0, 30).forEach((m, i) => {
@@ -934,12 +934,11 @@ $("btn-mark-seen").addEventListener("click", () => {
   announce("新着をすべて見たことにしました。");
   renderHome(false);
 });
-$("btn-reload").addEventListener("click", async () => {
-  if (state.sample || !state.inboxHandle){ announce("サンプル表示中です。"); return; }
+async function reloadData(){
   await readInbox();
   announce("データを読み直しました。");
   renderHome(false);
-});
+}
 
 /* ---------- 設定 ---------- */
 $("btn-save-name").addEventListener("click", () => {
@@ -1075,7 +1074,7 @@ document.addEventListener("keydown", ev => {
     ev.preventDefault(); sendCompose(); return;
   }
   if (ev.key === "F2"){
-    ev.preventDefault(); $("btn-reload").click(); return;
+    ev.preventDefault(); reloadData(); return;
   }
   if (ev.altKey && !ev.ctrlKey){
     /* Alt+数字：今の一覧の項目を一発で開く（Shiftで11〜20番目） */
@@ -1090,7 +1089,8 @@ document.addEventListener("keydown", ev => {
     const actions = {
       KeyM: () => renderHome(),
       KeyN: () => jumpHomeSection("new-list", "new-heading", "新着の投稿"),
-      KeyA: () => jumpHomeSection("mention-list", "mention-heading", "自分宛てのメンション"),
+      KeyA: () => { $("mention-section").classList.remove("hidden");
+        jumpHomeSection("mention-list", "mention-heading", "自分宛てのメンション"); },
       KeyO: openOutlookDesktop,
       KeyJ: () => renderChats(),
       KeyT: () => renderTeams(),
