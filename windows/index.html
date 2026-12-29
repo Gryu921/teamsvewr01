@@ -105,7 +105,7 @@
     <p id="mail-note"></p>
     <div id="mail-list" class="list" data-list="mail-list"></div>
     <p>
-      <button id="btn-outlook" class="band-btn" type="button">Outlook（クラシック版）を開く（Alt+O）</button>
+      <button id="btn-outlook" class="band-btn" type="button">Outlook（デスクトップ版）を開く（Alt+O）</button>
       <button id="btn-outlook-web" type="button">Outlook（Web版）を開く</button>
     </p>
     <h2 id="chat-heading" tabindex="-1">チャットの新着（Alt+J）</h2>
@@ -205,7 +205,7 @@
       <li><kbd>Alt+M</kbd>：ホーム</li>
       <li><kbd>Alt+N</kbd>：新着の投稿一覧へ</li>
       <li><kbd>Alt+A</kbd>：自分宛てのメンション一覧へ</li>
-      <li><kbd>Alt+O</kbd>：Outlook（クラシック版）を開く。未読メールの一覧はホームにあります</li>
+      <li><kbd>Alt+O</kbd>：Outlook（デスクトップ版）を開く。未読メールの一覧はホームにあります</li>
       <li><kbd>Alt+J</kbd>：チャット一覧</li>
       <li><kbd>Alt+T</kbd>：チーム一覧</li>
       <li><kbd>Alt+C</kbd>：今のチームのチャネル一覧</li>
@@ -1009,7 +1009,7 @@ function activateListItem(index){
 }
 function openOutlookDesktop(){
   announce("Outlookを開きます。確認の画面が出たら、開くを選んでください。");
-  window.location.href = "mailto:";
+  window.location.href = "ms-outlook:";
 }
 function openOutlookWeb(){
   window.open("https://outlook.office.com/mail/", "_blank", "noopener");
